@@ -50,14 +50,13 @@ function Controller() {
     catch (e) { setError(String(e)); }
   }
   return <main>
-    <h1>Display Controller</h1>
     <div className="toolbar">
       <button disabled={busy || query.isFetching} onClick={() => void query.refetch()}>Refresh</button>
-      <button disabled={!displays.length || busy} onClick={() => void identify()}>Identify displays</button>
+      <button disabled={!displays.length || busy || query.isFetching} onClick={() => void identify()}>Identify displays</button>
     </div>
-    {query.isFetching && <p role="status">Reading monitor information…</p>}
+    {query.isFetching && <p role="status">Refreshing…</p>}
     {(query.error || error) && <p role="alert">{String(query.error || error)}</p>}
-    {!query.isFetching && !displays.length && <p>No displays detected. Check connection and DDC/CI settings.</p>}
+    {!query.isFetching && !displays.length && <p>No displays detected.</p>}
     <Layout displays={displays} />
     {displays.map((d, i) => <div id={'display-' + i} key={d.id + ':' + (d.profile_id ?? '')}>
       <DisplayPage display={d} number={i + 1} busy={busy || query.isFetching || !!query.error}

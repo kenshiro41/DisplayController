@@ -7,6 +7,7 @@ Tauri desktop application for DDC/CI external monitors on Windows. macOS is outs
 - Windows associates the logical HMONITOR with a single active monitor interface path and a single physical DDC target. Ambiguous clone/tile mappings are disabled; the device path may change on reconnection. EDID identity is best effort.
 - Display information is loaded on startup and when Refresh is clicked. No background polling, focus or reconnect refetching. Refresh after plugging, unplugging or rearranging displays, or changing settings externally. Commands still re-resolve their target before writing.
 - A successful write is verified where possible. Input switching can disconnect DDC, so an unverified write is not reported as confirmed. Refresh to check the actual state.
+- Unsupported or unreadable controls are hidden, not disabled placeholders. Known input codes can still be configured under Settings → Custom inputs even when input discovery fails.
 - Diagnostics include raw capabilities and per-feature read results. Monitor profiles are stored locally in the webview. The Windows backend uses ddc-winapi's native API directly; the ddc trait crate is only a transitive dependency.
 
 ## Development
