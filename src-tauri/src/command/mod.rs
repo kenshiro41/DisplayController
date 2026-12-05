@@ -1,18 +1,8 @@
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "windows")]
 mod windows;
-#[cfg(target_os = "macos")]
-use macos::enumerate;
-#[cfg(target_os = "macos")]
-use ddc_macos::Monitor;
-#[cfg(target_os = "windows")]
 use windows::enumerate;
-#[cfg(target_os = "windows")]
 use ddc_winapi::Monitor;
 
 use crate::{constants::*, models::display::{Display, Feature, Identity, WriteOutcome}};
-use ddc::Ddc;
 use std::{collections::{HashMap, HashSet}, sync::Mutex, time::Duration};
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
@@ -42,11 +32,6 @@ fn targets() -> Result<Vec<Target<Monitor>>, String> {
         }
         if target.identity.profile_id.as_ref().is_some_and(|p| profiles[p] > 1) {
             target.identity.profile_id = None;
-            #[cfg(target_os = "macos")]
-            {
-                target.identity.control_error = Some("Duplicate serial identity; control disabled.".into());
-                target.monitor = None;
-            }
         }
     }
     targets.sort_by(|a, b| {
@@ -107,22 +92,41 @@ fn input_codes(raw: &str) -> Vec<u16> {
     result
 }
 
-fn read<M: Ddc>(monitor: &mut M, code: u8) -> Feature where M::Error: std::fmt::Debug {
-    match monitor.get_vcp_feature(code) {
-        Ok(v) => Feature { current: Some(v.value()), maximum: Some(v.maximum()), error: None },
-        Err(error) => Feature { current: None, maximum: None, error: Some(format!("VCP 0x{code:02X} unavailable: {error:?}")) },
+fn read(monitor: &Monitor, code: u8) -> Feature {
+    match monitor.winapi_get_vcp_feature_and_vcp_feature_reply(code) {
+        Ok((_kind, current, maximum)) => {
+            let current = u16::try_from(current).ok();
+            let maximum = if matches!(code, INPUT_SOURCE_CODE | SPEAKER_MUTE_CODE) {
+                None
+            } else {
+                u16::try_from(maximum).ok()
+            };
+            Feature { current, maximum, error: if current.is_none() {
+                Some(format!("VCP 0x{code:02X} returned an out-of-range value"))
+            } else { None } }
+        }
+        Err(error) => Feature { current: None, maximum: None, error: Some(format!("VCP 0x{code:02X} unavailable: {error}")) },
     }
 }
 
-fn snapshot<M: Ddc>(mut target: Target<M>) -> Display where M::Error: std::fmt::Debug {
-    let (capabilities, capabilities_error) = match target.monitor.as_mut() {
-        Some(m) => match m.capabilities_string() {
+fn capabilities(monitor: &Monitor) -> Result<Vec<u8>, String> {
+    let len = monitor.winapi_get_capabilities_string_length().map_err(|e| e.to_string())? as usize;
+    if len == 0 || len > 65536 { return Err("Invalid capabilities length".into()); }
+    let mut bytes = vec![0; len];
+    monitor.winapi_capabilities_request_and_capabilities_reply(&mut bytes).map_err(|e| e.to_string())?;
+    if let Some(end) = bytes.iter().position(|&b| b == 0) { bytes.truncate(end); }
+    Ok(bytes)
+}
+
+fn snapshot(target: Target<Monitor>) -> Display {
+    let (capabilities, capabilities_error) = match target.monitor.as_ref() {
+        Some(m) => match capabilities(m) {
             Ok(bytes) => (Some(String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_owned()), None),
             Err(error) => (None, Some(format!("Capabilities could not be read ({error:?}); use a confirmed manual input code."))),
         },
         None => (None, target.identity.control_error.clone()),
     };
-    let mut feature = |code| match target.monitor.as_mut() {
+    let feature = |code| match target.monitor.as_mut() {
         Some(monitor) => read(monitor, code),
         None => Feature { current: None, maximum: None, error: target.identity.control_error.clone() },
     };
@@ -161,7 +165,7 @@ pub async fn set_feature(id: String, code: u8, value: u16) -> Result<WriteOutcom
             SPEAKER_VOLUME_CODE, SPEAKER_MUTE_CODE].contains(&code) {
             return Err("Unknown feature".into());
         }
-        let mut target = targets()?.into_iter().find(|t| t.identity.id == id)
+        let target = targets()?.into_iter().find(|t| t.identity.id == id)
             .ok_or("Display disconnected or identity changed; refresh before retrying")?;
         let monitor = target.monitor.as_mut().ok_or("Display cannot be safely controlled")?;
         if code == SPEAKER_MUTE_CODE {
@@ -176,7 +180,7 @@ pub async fn set_feature(id: String, code: u8, value: u16) -> Result<WriteOutcom
                 return Err("Feature unavailable or value out of range".into());
             }
         }
-        monitor.set_vcp_feature(code, value).map_err(|error| format!("DDC write failed (VCP 0x{code:02X}): {error:?}"))?;
+        monitor.winapi_set_vcp_feature(code, u32::from(value)).map_err(|error| format!("DDC write failed (VCP 0x{code:02X}): {error:?}"))?;
         let observed = if code == INPUT_SOURCE_CODE {
             let mut observed = None;
             for _ in 0..3 {
@@ -212,7 +216,6 @@ pub async fn identify_displays(app: AppHandle, ids: Vec<String>) -> Result<(), S
         // Close even if positioning/showing fails.
         let closer = window.clone();
         std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(3)); let _ = closer.close(); });
-        #[cfg(target_os = "windows")]
         {
             // Move to the intended monitor first so the window's DPI is correct.
             window.set_position(tauri::PhysicalPosition::new(b.x, b.y)).map_err(|e| e.to_string())?;
@@ -221,9 +224,6 @@ pub async fn identify_displays(app: AppHandle, ids: Vec<String>) -> Result<(), S
                 b.x + (b.width as i32 - size.width as i32) / 2,
                 b.y + (b.height as i32 - size.height as i32) / 2)).map_err(|e| e.to_string())?;
         }
-        #[cfg(target_os = "macos")]
-        window.set_position(tauri::LogicalPosition::new(
-            b.x + b.width as i32 / 2 - 110, b.y + b.height as i32 / 2 - 60)).map_err(|e| e.to_string())?;
         window.show().map_err(|e| e.to_string())?;
     }
     Ok(())

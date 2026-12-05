@@ -1,17 +1,16 @@
 # Display Controller
 
-Tauri desktop application for DDC/CI external monitors on Windows and macOS. Enable DDC/CI in the monitor OSD. Some adapters, docks, graphics drivers, and monitor inputs block DDC.
+Tauri desktop application for DDC/CI external monitors on Windows. macOS is outside the current supported scope. Enable DDC/CI in the monitor OSD. Some adapters, docks, graphics drivers, and monitor inputs block DDC.
 
 - Identify displays using the arrangement and numbered overlay. Assign a custom name.
 - Input options come from the monitor's VCP 0x60 capabilities plus its current value and user-defined overrides. Add only codes confirmed for your model. Standard names are suggestions, not guarantees.
 - Windows associates the logical HMONITOR with a single active monitor interface path and a single physical DDC target. Ambiguous clone/tile mappings are disabled; the device path may change on reconnection. EDID identity is best effort.
-- macOS uses CoreGraphics active displays and matches DDC targets by display ID; unsupported displays are visible but cannot be controlled. Mirrored or duplicate/unknown serial identities are not controlled. Inactive mirrored displays may be omitted. Missing or duplicate persistent identities have session-only aliases.
 - A successful write is verified where possible. Input switching can disconnect DDC, so an unverified write is not reported as confirmed. Refresh to check the actual state.
-- Diagnostics include raw capabilities and per-feature read results. Monitor profiles are stored locally in the webview.
+- Diagnostics include raw capabilities and per-feature read results. Monitor profiles are stored locally in the webview. The Windows backend uses ddc-winapi's native API directly; the ddc trait crate is only a transitive dependency.
 
 ## Development
 
-Run `bun install --frozen-lockfile`, `bun run dev`, `bun test`, and `cargo test --locked --manifest-path src-tauri/Cargo.toml` on Windows or macOS.
+Run `bun install --frozen-lockfile`, `bun run dev`, `bun test`, and `cargo test --locked --manifest-path src-tauri/Cargo.toml` on Windows.
 
 ## Hardware validation checklist
 
