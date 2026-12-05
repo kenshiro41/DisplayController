@@ -167,7 +167,7 @@ pub async fn set_feature(id: String, code: u8, value: u16) -> Result<WriteOutcom
         }
         let target = targets()?.into_iter().find(|t| t.identity.id == id)
             .ok_or("Display disconnected or identity changed; refresh before retrying")?;
-        let monitor = target.monitor.as_mut().ok_or("Display cannot be safely controlled")?;
+        let monitor = target.monitor.as_ref().ok_or("Display cannot be safely controlled")?;
         if code == SPEAKER_MUTE_CODE {
             if ![1, 2].contains(&value) || !matches!(read(monitor, code).current, Some(1 | 2)) {
                 return Err("Standard audio mute values are not supported".into());
