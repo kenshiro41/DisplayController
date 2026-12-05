@@ -1,14 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { DisplayPage } from './components/DisplayPage';
-import type { Display, Identity, WriteOutcome } from './types/display';
+import type { Display, WriteOutcome } from './types/display';
 import './app.css';
 
-function topologyKey(displays: Identity[]) {
-  return JSON.stringify(displays.map(d => [d.id, d.bounds, d.primary, d.control_error]));
-}
 function Layout({ displays }: { displays: Display[] }) {
   if (!displays.length) return null;
   const minX = Math.min(...displays.map(d => d.bounds.x));
@@ -28,29 +25,12 @@ function Layout({ displays }: { displays: Display[] }) {
 function Controller() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['displays'], queryFn: () => invoke<Display[]>('get_displays'),
-    retry: false, refetchOnWindowFocus: true, staleTime: 30_000, refetchInterval: 60_000 });
-  const topology = useQuery({ queryKey: ['topology'], queryFn: () => invoke<Identity[]>('get_topology'),
-    retry: false, refetchInterval: 5000, refetchOnWindowFocus: false });
-  const attemptedTopology = useRef<string | null>(null);
+    retry: false, staleTime: Infinity, refetchInterval: false,
+    refetchOnWindowFocus: false, refetchOnReconnect: false });
   const writing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const displays = query.data ?? [];
-  const signature = topology.data ? topologyKey(topology.data) : null;
-  useEffect(() => {
-    if (signature === null || busy || query.isFetching || !query.data) return;
-    const observed = topologyKey(query.data);
-    if (signature === observed) {
-      attemptedTopology.current = null;
-      return;
-    }
-    // Try once per pair of mismatched snapshots; a later topology poll can retry.
-    const pair = JSON.stringify([signature, observed, topology.dataUpdatedAt]);
-    if (attemptedTopology.current !== pair) {
-      attemptedTopology.current = pair;
-      void query.refetch();
-    }
-  }, [signature, busy, query.isFetching, query.data, query.refetch, topology.dataUpdatedAt]);
 
   async function write(id: string, code: number, value: number) {
     if (writing.current) throw new Error('Another display command is running');
@@ -76,11 +56,11 @@ function Controller() {
       <button disabled={!displays.length || busy} onClick={() => void identify()}>Identify displays</button>
     </div>
     {query.isFetching && <p role="status">Reading monitor information…</p>}
-    {(query.error || topology.error || error) && <p role="alert">{String(query.error || topology.error || error)}</p>}
+    {(query.error || error) && <p role="alert">{String(query.error || error)}</p>}
     {!query.isFetching && !displays.length && <p>No displays detected. Check connection and DDC/CI settings.</p>}
     <Layout displays={displays} />
     {displays.map((d, i) => <div id={'display-' + i} key={d.id + ':' + (d.profile_id ?? '')}>
-      <DisplayPage display={d} number={i + 1} busy={busy || query.isFetching || !topology.data || !!query.error || !!topology.error || signature !== topologyKey(displays)}
+      <DisplayPage display={d} number={i + 1} busy={busy || query.isFetching || !!query.error}
         onWrite={write} />
     </div>)}
   </main>;
