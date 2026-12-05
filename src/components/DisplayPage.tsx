@@ -53,7 +53,7 @@ export function DisplayPage({ display: d, number, busy, onWrite }: Props) {
     {storageError && <p role="alert">{storageError}</p>}
     {d.control_error && <p role="alert">{d.control_error}</p>}
     <h3>Input source</h3>
-    <p>Current: {d.input.current === null ? 'Unknown / unavailable' :
+    <p>Current: {d.input.current === null || d.input.current === 0 ? 'Unknown / unavailable' :
       (options.find(o => o.code === d.input.current)?.label ?? 'Unknown') + ' (' + hex(d.input.current) + ')'}
       {pendingInput !== null && d.input.current !== pendingInput ? ' · Requested ' + hex(pendingInput) + ' (unverified)' : ''}</p>
     <label>Switch to <select value={selected} onChange={e => setSelected(e.target.value)} disabled={disabled}>

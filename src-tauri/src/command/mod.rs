@@ -4,8 +4,12 @@ mod macos;
 mod windows;
 #[cfg(target_os = "macos")]
 use macos::enumerate;
+#[cfg(target_os = "macos")]
+use ddc_macos::Monitor;
 #[cfg(target_os = "windows")]
 use windows::enumerate;
+#[cfg(target_os = "windows")]
+use ddc_winapi::Monitor;
 
 use crate::{constants::*, models::display::{Display, Feature, Identity, WriteOutcome}};
 use ddc::Ddc;
@@ -20,7 +24,7 @@ pub struct Target<M> {
 // All hardware I/O runs on blocking workers, serialized across commands.
 static BUS: Mutex<()> = Mutex::new(());
 
-fn targets() -> Result<Vec<Target<impl Ddc>>, String> {
+fn targets() -> Result<Vec<Target<Monitor>>, String> {
     let mut targets = enumerate()?;
     let mut counts = HashMap::new();
     let mut profiles = HashMap::new();
@@ -103,14 +107,14 @@ fn input_codes(raw: &str) -> Vec<u16> {
     result
 }
 
-fn read<M: Ddc>(monitor: &mut M, code: u8) -> Feature {
+fn read<M: Ddc>(monitor: &mut M, code: u8) -> Feature where M::Error: std::fmt::Debug {
     match monitor.get_vcp_feature(code) {
         Ok(v) => Feature { current: Some(v.value()), maximum: Some(v.maximum()), error: None },
         Err(error) => Feature { current: None, maximum: None, error: Some(format!("VCP 0x{code:02X} unavailable: {error:?}")) },
     }
 }
 
-fn snapshot<M: Ddc>(mut target: Target<M>) -> Display {
+fn snapshot<M: Ddc>(mut target: Target<M>) -> Display where M::Error: std::fmt::Debug {
     let (capabilities, capabilities_error) = match target.monitor.as_mut() {
         Some(m) => match m.capabilities_string() {
             Ok(bytes) => (Some(String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_owned()), None),
@@ -197,7 +201,7 @@ pub async fn identify_displays(app: AppHandle, ids: Vec<String>) -> Result<(), S
         .map_err(|e| e.to_string())?.as_nanos();
     let mut locations = HashSet::new();
     for (index, id) in ids.iter().enumerate() {
-        let Some(display) = displays.iter().find(|d| &d.id == id) else { continue; };
+        let Some(display) = displays.iter().find(|d| &d.id == id) else { return Err("Display topology changed; refresh and identify again".into()); };
         let b = &display.bounds;
         if !locations.insert((b.x, b.y)) { continue; }
         let label = format!("identify-{}-{stamp}", index + 1);
@@ -209,8 +213,14 @@ pub async fn identify_displays(app: AppHandle, ids: Vec<String>) -> Result<(), S
         let closer = window.clone();
         std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(3)); let _ = closer.close(); });
         #[cfg(target_os = "windows")]
-        window.set_position(tauri::PhysicalPosition::new(
-            b.x + b.width as i32 / 2 - 110, b.y + b.height as i32 / 2 - 60)).map_err(|e| e.to_string())?;
+        {
+            // Move to the intended monitor first so the window's DPI is correct.
+            window.set_position(tauri::PhysicalPosition::new(b.x, b.y)).map_err(|e| e.to_string())?;
+            let size = window.outer_size().map_err(|e| e.to_string())?;
+            window.set_position(tauri::PhysicalPosition::new(
+                b.x + (b.width as i32 - size.width as i32) / 2,
+                b.y + (b.height as i32 - size.height as i32) / 2)).map_err(|e| e.to_string())?;
+        }
         #[cfg(target_os = "macos")]
         window.set_position(tauri::LogicalPosition::new(
             b.x + b.width as i32 / 2 - 110, b.y + b.height as i32 / 2 - 60)).map_err(|e| e.to_string())?;
@@ -230,6 +240,21 @@ mod tests {
         assert!(input_codes("vcp(60)").is_empty());
         assert!(input_codes("vcp(60(11 garbage))").is_empty());
         assert_eq!(input_codes("vcp(60(00 11))"), vec![17]);
+    }
+    #[test]
+    fn valid_edid_extracts_serial_and_name() {
+        let mut bytes = [0u8; 128];
+        bytes[..8].copy_from_slice(&[0,255,255,255,255,255,255,0]);
+        bytes[12..16].copy_from_slice(&1234u32.to_le_bytes());
+        bytes[57] = 0xfc;
+        bytes[59..65].copy_from_slice(b"Panel\n");
+        bytes[75] = 0xff;
+        bytes[77..83].copy_from_slice(b"ABC42\n");
+        bytes[127] = 0u8.wrapping_sub(bytes[..127].iter().fold(0u8, |a,b| a.wrapping_add(*b)));
+        assert_eq!(edid_identity(&bytes), (Some("Panel".into()), Some("ABC42".into())));
+        bytes[75] = 0;
+        bytes[127] = 0u8.wrapping_sub(bytes[..127].iter().fold(0u8, |a,b| a.wrapping_add(*b)));
+        assert_eq!(edid_identity(&bytes), (Some("Panel".into()), Some("1234".into())));
     }
     #[test]
     fn invalid_edid_is_not_identity() {

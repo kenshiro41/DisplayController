@@ -25,31 +25,38 @@ function Layout({ displays }: { displays: Display[] }) {
     </div>
   </div>;
 }
-function busyRefreshInterval() { return 60_000; }
 function Controller() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['displays'], queryFn: () => invoke<Display[]>('get_displays'),
-    retry: false, refetchOnWindowFocus: true, staleTime: 30_000, refetchInterval: busyRefreshInterval() });
+    retry: false, refetchOnWindowFocus: true, staleTime: 30_000, refetchInterval: 60_000 });
   const topology = useQuery({ queryKey: ['topology'], queryFn: () => invoke<Identity[]>('get_topology'),
     retry: false, refetchInterval: 5000, refetchOnWindowFocus: false });
-  const lastTopology = useRef<string | null>(null);
+  const attemptedTopology = useRef<string | null>(null);
   const writing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const displays = query.data ?? [];
   const signature = topology.data ? topologyKey(topology.data) : null;
   useEffect(() => {
-    if (signature === null || busy || query.isFetching) return;
-    if (signature !== lastTopology.current) {
-      lastTopology.current = signature;
-      if (query.data && signature !== topologyKey(query.data)) void query.refetch();
+    if (signature === null || busy || query.isFetching || !query.data) return;
+    const observed = topologyKey(query.data);
+    if (signature === observed) {
+      attemptedTopology.current = null;
+      return;
     }
-  }, [signature, busy, query.isFetching, query.data, query.refetch]);
+    // Try once per pair of mismatched snapshots; a later topology poll can retry.
+    const pair = JSON.stringify([signature, observed, topology.dataUpdatedAt]);
+    if (attemptedTopology.current !== pair) {
+      attemptedTopology.current = pair;
+      void query.refetch();
+    }
+  }, [signature, busy, query.isFetching, query.data, query.refetch, topology.dataUpdatedAt]);
 
   async function write(id: string, code: number, value: number) {
     if (writing.current) throw new Error('Another display command is running');
     writing.current = true; setBusy(true);
     try {
+      await client.cancelQueries({ queryKey: ['displays'], exact: true });
       const result = await invoke<WriteOutcome>('set_feature', { id, code, value });
       const feature = ({ 16: 'brightness', 18: 'contrast', 135: 'sharpness', 98: 'volume', 141: 'mute', 96: 'input' } as const)[code as 16 | 18 | 135 | 98 | 141 | 96];
       if (feature) client.setQueryData<Display[]>(['displays'], old => old?.map(d => d.id === id ?

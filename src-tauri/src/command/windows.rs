@@ -83,7 +83,7 @@ pub fn enumerate() -> Result<Vec<Target<Monitor>>, String> {
         };
         // The API supplies no reliable ordering for several physical monitors sharing a
         // logical monitor (clone/tile). Never guess the association.
-        let unambiguous = paths.len() == 1 && monitors.len() == 1;
+        let unambiguous = paths.len() == 1 && monitors.len() == 1 && paths == monitor_paths(&info.device);
         let (path, friendly) = if paths.len() == 1 {
             (Some(paths[0].0.clone()), paths[0].1.clone())
         } else { (None, device.clone()) };
@@ -98,7 +98,7 @@ pub fn enumerate() -> Result<Vec<Target<Monitor>>, String> {
         let height = (info.monitor.bottom - info.monitor.top).max(1) as u32;
         let control_error = if unambiguous { None } else {
             Some(enumeration_error.unwrap_or_else(|| format!(
-                "Cannot safely match {} monitor devices to {} DDC targets (clone, unsupported display or driver).",
+                "Cannot safely match {} monitor devices to {} DDC targets (clone, topology change, unsupported display or driver).",
                 paths.len(), monitors.len())))
         };
         targets.push(Target {
