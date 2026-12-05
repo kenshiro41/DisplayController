@@ -5,7 +5,7 @@ Tauri desktop application for DDC/CI external monitors on Windows and macOS. Ena
 - Identify displays using the arrangement and numbered overlay. Assign a custom name.
 - Input options come from the monitor's VCP 0x60 capabilities plus its current value and user-defined overrides. Add only codes confirmed for your model. Standard names are suggestions, not guarantees.
 - Windows associates the logical HMONITOR with a single active monitor interface path and a single physical DDC target. Ambiguous clone/tile mappings are disabled; the device path may change on reconnection. EDID identity is best effort.
-- macOS uses the DDC library's display enumeration, vendor/model/serial and CoreGraphics geometry. Unsupported displays may be absent. Missing or duplicate persistent identities have session-only aliases.
+- macOS uses CoreGraphics active displays and matches DDC targets by display ID; unsupported displays are visible but cannot be controlled. Mirrored or duplicate/unknown serial identities are not controlled. Inactive mirrored displays may be omitted. Missing or duplicate persistent identities have session-only aliases.
 - A successful write is verified where possible. Input switching can disconnect DDC, so an unverified write is not reported as confirmed. Refresh to check the actual state.
 - Diagnostics include raw capabilities and per-feature read results. Monitor profiles are stored locally in the webview.
 

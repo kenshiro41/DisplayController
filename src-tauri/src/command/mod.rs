@@ -38,6 +38,11 @@ fn targets() -> Result<Vec<Target<impl Ddc>>, String> {
         }
         if target.identity.profile_id.as_ref().is_some_and(|p| profiles[p] > 1) {
             target.identity.profile_id = None;
+            #[cfg(target_os = "macos")]
+            {
+                target.identity.control_error = Some("Duplicate serial identity; control disabled.".into());
+                target.monitor = None;
+            }
         }
     }
     targets.sort_by(|a, b| {
@@ -84,9 +89,9 @@ fn input_codes(raw: &str) -> Vec<u16> {
             while i < tokens.len() && tokens[i] != ")" {
                 let t = &tokens[i];
                 if t == "(" { return Vec::new(); }
-                if let Ok(code) = u16::from_str_radix(t, 16) {
-                    if !result.contains(&code) { result.push(code); }
-                }
+                if t.is_empty() || t.len() > 4 || !t.bytes().all(|b| b.is_ascii_hexdigit()) { return Vec::new(); }
+                let Ok(code) = u16::from_str_radix(t, 16) else { return Vec::new(); };
+                if code != 0 && !result.contains(&code) { result.push(code); }
                 i += 1;
             }
             if i == tokens.len() { return Vec::new(); }
@@ -101,7 +106,7 @@ fn input_codes(raw: &str) -> Vec<u16> {
 fn read<M: Ddc>(monitor: &mut M, code: u8) -> Feature {
     match monitor.get_vcp_feature(code) {
         Ok(v) => Feature { current: Some(v.value()), maximum: Some(v.maximum()), error: None },
-        Err(_) => Feature { current: None, maximum: None, error: Some(format!("VCP 0x{code:02X} unavailable or unsupported")) },
+        Err(error) => Feature { current: None, maximum: None, error: Some(format!("VCP 0x{code:02X} unavailable: {error:?}")) },
     }
 }
 
@@ -109,7 +114,7 @@ fn snapshot<M: Ddc>(mut target: Target<M>) -> Display {
     let (capabilities, capabilities_error) = match target.monitor.as_mut() {
         Some(m) => match m.capabilities_string() {
             Ok(bytes) => (Some(String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_owned()), None),
-            Err(_) => (None, Some("Capabilities could not be read; use a confirmed manual input code.".into())),
+            Err(error) => (None, Some(format!("Capabilities could not be read ({error:?}); use a confirmed manual input code."))),
         },
         None => (None, target.identity.control_error.clone()),
     };
@@ -167,9 +172,16 @@ pub async fn set_feature(id: String, code: u8, value: u16) -> Result<WriteOutcom
                 return Err("Feature unavailable or value out of range".into());
             }
         }
-        monitor.set_vcp_feature(code, value).map_err(|_| format!("DDC write failed (VCP 0x{code:02X})"))?;
-        if code == INPUT_SOURCE_CODE { std::thread::sleep(Duration::from_millis(500)); }
-        let observed = read(monitor, code).current;
+        monitor.set_vcp_feature(code, value).map_err(|error| format!("DDC write failed (VCP 0x{code:02X}): {error:?}"))?;
+        let observed = if code == INPUT_SOURCE_CODE {
+            let mut observed = None;
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(400));
+                observed = read(monitor, code).current;
+                if observed == Some(value) || observed.is_none() { break; }
+            }
+            observed
+        } else { read(monitor, code).current };
         Ok(match observed {
             Some(actual) if actual == value => WriteOutcome { status: "verified", observed, error: None },
             Some(_) => WriteOutcome { status: "mismatch", observed, error: Some("Monitor returned a different value".into()) },
@@ -216,6 +228,8 @@ mod tests {
         assert!(input_codes("vcp(14(60 01) 62)").is_empty());
         assert!(input_codes("vcp(60(11").is_empty());
         assert!(input_codes("vcp(60)").is_empty());
+        assert!(input_codes("vcp(60(11 garbage))").is_empty());
+        assert_eq!(input_codes("vcp(60(00 11))"), vec![17]);
     }
     #[test]
     fn invalid_edid_is_not_identity() {

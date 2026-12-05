@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Profile } from './inputSources';
+import { parseCode, type Profile } from './inputSources';
 const empty = (): Profile => ({ name: '', inputs: {} });
 export function useProfile(id: string | null) {
   const key = id ? 'display-controller:profile:v1:' + id : null;
@@ -12,7 +12,7 @@ export function useProfile(id: string | null) {
       const p = parsed as Partial<Profile>;
       return { name: typeof p.name === 'string' ? p.name : '',
         inputs: p.inputs && typeof p.inputs === 'object' ? Object.fromEntries(
-          Object.entries(p.inputs).filter(([, v]) => typeof v === 'string')) : {} };
+          Object.entries(p.inputs).filter(([code, v]) => parseCode(code) !== null && String(parseCode(code)) === code && typeof v === 'string')) : {} };
     } catch { return empty(); }
   });
   const [storageError, setStorageError] = useState<string | null>(null);

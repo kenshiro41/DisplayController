@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { hex, inputOptions, parseCode } from '../inputSources';
 import { useProfile } from '../profiles';
@@ -14,6 +14,12 @@ export function DisplayPage({ display: d, number, busy, onWrite }: Props) {
   const [selected, setSelected] = useState('');
   const [outcome, setOutcome] = useState<string | null>(null);
   const [pendingInput, setPendingInput] = useState<number | null>(null);
+  useEffect(() => {
+    if (pendingInput !== null && d.input.current === pendingInput) {
+      setPendingInput(null);
+      setOutcome('Input confirmed: ' + hex(pendingInput));
+    }
+  }, [d.input.current, pendingInput]);
   const disabled = busy || !!d.control_error;
   const options = inputOptions(d.input_codes, d.input.current, profile.inputs);
   const proposed = selected ? Number(selected) : null;
@@ -26,7 +32,7 @@ export function DisplayPage({ display: d, number, busy, onWrite }: Props) {
       setOutcome(result.status === 'verified' ? 'Confirmed: ' + (code === 0x60 ? hex(value) : value) :
         result.status === 'mismatch' ? 'Monitor returned ' + result.observed + ' instead of the requested value.' :
         result.error ?? 'Request sent; not confirmed.');
-    } catch (error) { setOutcome(String(error)); }
+    } catch (error) { setPendingInput(null); setOutcome(String(error)); }
   }
   function addInput() {
     if (addCode === null) return;
@@ -83,7 +89,7 @@ export function DisplayPage({ display: d, number, busy, onWrite }: Props) {
       <p>Device: {d.connection ?? d.id}</p>
       <pre>{d.capabilities ?? d.capabilities_error ?? 'No capabilities'}</pre>
       <pre>{JSON.stringify({ input: d.input, brightness: d.brightness, contrast: d.contrast, sharpness: d.sharpness, volume: d.volume, mute: d.mute }, null, 2)}</pre>
-      <button onClick={() => void invoke('identify_displays', { ids: [d.id] }).catch(e => setOutcome(String(e)))}>Flash this display (1)</button>
+      <button onClick={() => void invoke('identify_displays', { ids: [d.id] }).catch(e => setOutcome(String(e)))}>Identify this display (1)</button>
     </details>
   </section>;
 }

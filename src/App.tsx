@@ -25,10 +25,11 @@ function Layout({ displays }: { displays: Display[] }) {
     </div>
   </div>;
 }
+function busyRefreshInterval() { return 60_000; }
 function Controller() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['displays'], queryFn: () => invoke<Display[]>('get_displays'),
-    retry: false, refetchOnWindowFocus: false, staleTime: 30_000 });
+    retry: false, refetchOnWindowFocus: true, staleTime: 30_000, refetchInterval: busyRefreshInterval() });
   const topology = useQuery({ queryKey: ['topology'], queryFn: () => invoke<Identity[]>('get_topology'),
     retry: false, refetchInterval: 5000, refetchOnWindowFocus: false });
   const lastTopology = useRef<string | null>(null);
@@ -72,7 +73,7 @@ function Controller() {
     {!query.isFetching && !displays.length && <p>No displays detected. Check connection and DDC/CI settings.</p>}
     <Layout displays={displays} />
     {displays.map((d, i) => <div id={'display-' + i} key={d.id + ':' + (d.profile_id ?? '')}>
-      <DisplayPage display={d} number={i + 1} busy={busy || query.isFetching || !!query.error || !!topology.error}
+      <DisplayPage display={d} number={i + 1} busy={busy || query.isFetching || !topology.data || !!query.error || !!topology.error || signature !== topologyKey(displays)}
         onWrite={write} />
     </div>)}
   </main>;
