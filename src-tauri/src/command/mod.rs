@@ -126,7 +126,7 @@ fn snapshot(target: Target<Monitor>) -> Display {
         },
         None => (None, target.identity.control_error.clone()),
     };
-    let feature = |code| match target.monitor.as_mut() {
+    let feature = |code| match target.monitor.as_ref() {
         Some(monitor) => read(monitor, code),
         None => Feature { current: None, maximum: None, error: target.identity.control_error.clone() },
     };
